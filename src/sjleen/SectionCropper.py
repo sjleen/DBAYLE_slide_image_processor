@@ -19,8 +19,13 @@ from java.lang import Thread as JThread, Runnable
 from javax.swing import JFileChooser, JOptionPane, SwingUtilities
 
 
+PLUGIN_DIR = "sjleen"    # this copy's folder in Fiji's plugins/
+
+
 def _setup_path():
     plugins = IJ.getDirectory("plugins")
+    if os.path.isdir(os.path.join(plugins, PLUGIN_DIR)):   # never another copy's lib
+        plugins = os.path.join(plugins, PLUGIN_DIR)
     want = {"Slide_Image_Processor_lib": "SectionPipelineProject.py"}
     found = {}
     for root, dirs, files in os.walk(plugins):
@@ -32,8 +37,9 @@ def _setup_path():
     for name in want:
         if name not in found:
             raise RuntimeError("%s/%s not found under %s" % (name, want[name], plugins))
-        if found[name] not in sys.path:
-            sys.path.insert(0, found[name])
+        if found[name] in sys.path:          # first, ahead of any other copy
+            sys.path.remove(found[name])
+        sys.path.insert(0, found[name])
 
 
 _setup_path()

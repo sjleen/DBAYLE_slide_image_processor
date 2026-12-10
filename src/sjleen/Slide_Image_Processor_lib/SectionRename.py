@@ -97,6 +97,10 @@ def plan_renames(root, proj):
                 continue
             new = _new_rel(rel, spp.render_filename(tmpl, r, j.get('channel'), EXT[j['format']]))
             m[rel] = new
+        # step-3 pyramidal copies of the TIFs: x.ome.tif follows x.tif
+        for o, n in list(m.items()):
+            if o.lower().endswith('.tif') and n.lower().endswith('.tif'):
+                m[o[:-4] + ".ome.tif"] = n[:-4] + ".ome.tif"
         maps[d] = m
     # every folder: the map of its step-2 source (itself, or the step-2 folder
     # whose files it mirrors)

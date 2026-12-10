@@ -1,5 +1,5 @@
 # ============================================================
-# Slide_Image_Processor_v1.0.4.py  -  launcher for the section pipeline (file name carries the version)
+# Slide_Image_Processor_v1.0.5.py  -  launcher for the section pipeline (file name carries the version)
 #
 # Pick one folder, then open any stage with it:
 #   1. Multichannel Image Set Previewer (exposure, slide rotation)
@@ -53,9 +53,19 @@ IMG_EXT = ('.tif', '.tiff', '.jpg', '.jpeg', '.png')
 # helpers
 # ------------------------------------------------------------
 
-def find_file(name, parent=None):
+PLUGIN_DIR = "sjleen"    # this copy's folder in Fiji's plugins/
+
+
+def plugin_root():
+    """This copy's own folder in plugins/, so a second install (the original
+    'sjleen') is never picked up; all of plugins/ if the folder was renamed."""
     plugins = IJ.getDirectory("plugins")
-    for root, dirs, files in os.walk(plugins):
+    own = os.path.join(plugins, PLUGIN_DIR)
+    return own if os.path.isdir(own) else plugins
+
+
+def find_file(name, parent=None):
+    for root, dirs, files in os.walk(plugin_root()):
         dirs[:] = [d for d in dirs if not d.startswith('.') and
                    d.lower() not in ('jars', 'java', 'lib', 'macros', 'luts')]
         if name in files and (parent is None or os.path.basename(root) == parent):
@@ -69,8 +79,9 @@ def workspace_module():
         p = find_file("MultichannelImageSetPreviewerWorkspace.py",
                       "Slide_Image_Processor_lib")
         d = os.path.dirname(p)
-        if d not in sys.path:
-            sys.path.insert(0, d)
+        if d in sys.path:                    # first, ahead of any other copy
+            sys.path.remove(d)
+        sys.path.insert(0, d)
         import MultichannelImageSetPreviewerWorkspace as ws
         _ws[0] = ws
     return _ws[0]
@@ -369,9 +380,13 @@ def stage3_status(folder, proj):
         n_sec = len([s for s in proj.get('sections', {}).values() if not s.get('excluded')])
         o = proj.get('orientation', {})
         n_val = len([v for v in o.values() if v.get('validated')])
-        n_mod = len([v for v in o.values() if v.get('rot') or v.get('flip_h') or v.get('dx') or v.get('dy')])
+        n_mod = len([v for v in o.values() if v.get('rot') or v.get('flip_h') or v.get('dx') or v.get('dy')
+                     or v.get('erase') or v.get('center')
+                     or v.get('nnn')])       # moved sections need an export too
+        n_mov = len([v for v in o.values() if v.get('nnn')])
         if n_sec:
-            out.append(("Validated %d / %d sections, %d re-oriented" % (n_val, n_sec, n_mod),
+            out.append(("Validated %d / %d sections, %d re-oriented%s" % (
+                n_val, n_sec, n_mod, (", %d moved" % n_mov) if n_mov else ""),
                         GREEN if n_val >= n_sec else GRAY))
         all_done = bool(n_sec) and n_val >= n_sec and n_mod == 0
     # outputs: inside the folder, or '<folder>_oriented_<stamp>' beside it

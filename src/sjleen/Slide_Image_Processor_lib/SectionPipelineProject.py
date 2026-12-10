@@ -52,7 +52,7 @@ def menu_down(e):
 
 
 SCHEMA          = "section_pipeline/1"
-VERSION         = "1.0.4"                  # Slide Image Processor release
+VERSION         = "1.0.5"                  # Slide Image Processor release
 PROJECT_DIR     = ".section_pipeline"
 PROJECT_FILE    = "project.json"
 HISTORY_DIR     = "history"

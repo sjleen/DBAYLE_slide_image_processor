@@ -52,27 +52,37 @@ COMBOS = [
     ('single_8bit_color', 'single', '8bit', 'color',
      "Exposure applied, RGB in the channel color, one file per channel"),
     ('merged_orig_color', 'merged', 'orig', 'color',
-     "All channels as one composite TIF, raw values, channel LUTs + ranges"),
+     "One hyperstack TIF per section: all channels, raw values, channel LUTs + ranges"),
+    ('merged_8bit_gray',  'merged', '8bit', 'gray',
+     "One hyperstack TIF per section: all channels, exposure applied, 8-bit, gray LUTs"),
     ('merged_8bit_color', 'merged', '8bit', 'color',
      "Exposure applied, additive RGB merge (figures / browsing)"),
 ]
 COMBO = dict((c[0], c) for c in COMBOS)
+# outputs written as one multi-channel hyperstack per section (TIF only)
+HYPERSTACK = set(['merged_orig_color', 'merged_8bit_gray'])
 OLD_KINDS = {'orig': 'single_orig_gray', 'gray8': 'single_8bit_gray',
              'color8': 'single_8bit_color', 'merged': 'merged_8bit_color'}
 PRESETS = [   # name, {output: formats}
-    ("Analysis", {"single_orig_gray": ["TIF"]}),
+    # fork: section images go out as one multi-channel hyperstack per section
+    # (merged_orig_color) instead of one file per channel
+    ("Analysis", {"merged_orig_color": ["TIF"]}),
     ("Figure", {"single_8bit_gray": ["JPG"], "merged_8bit_color": ["JPG"]}),
-    ("Archive + view", {"single_orig_gray": ["TIF"], "merged_orig_color": ["TIF"],
-                        "merged_8bit_color": ["JPG"]}),
+    ("Archive + view", {"merged_orig_color": ["TIF"], "merged_8bit_color": ["JPG"]}),
 ]
 
 
+def _tif_only(key):
+    """Original bit depth and hyperstacks can only be saved as TIF."""
+    return COMBO[key][2] != '8bit' or key in HYPERSTACK
+
+
 def combo_formats(key, formats):
-    return list(formats) if COMBO[key][2] == '8bit' else ['TIF']
+    return ['TIF'] if _tif_only(key) else list(formats)
 
 
 def allowed_formats(key):
-    return list(FORMATS) if COMBO[key][2] == "8bit" else ["TIF"]
+    return ["TIF"] if _tif_only(key) else list(FORMATS)
 
 
 def last_outputs(rec):
@@ -81,9 +91,10 @@ def last_outputs(rec):
     if rec.get("outputs"):
         return dict((k, list(v)) for k, v in rec["outputs"].items() if k in COMBO)
     kinds = [OLD_KINDS.get(k, k) for k in
-             (rec.get("kinds") or ["single_orig_gray", "merged_8bit_color"])]
+             (rec.get("kinds") or ["merged_orig_color", "merged_8bit_color"])]
     ff = rec.get("formats") or ["JPG"]
     return dict((k, combo_formats(k, ff)) for k in kinds if k in COMBO)
+UM = unichr(181) + u"m"       # micro sign + m: ImageJ's micrometre unit
 FORMATS = ['TIF', 'JPG', 'PNG']
 EXT = {'TIF': '.tif', 'JPG': '.jpg', 'PNG': '.png'}
 
@@ -270,7 +281,11 @@ def plan_jobs(win, opts):
         sid = r['slide']
         src = win.source(sid)
         sdir = slide_dir(sid)
-        roi, pad = spp.section_roi(proj, r['sec_id'])
+        if opts.get('tight'):
+            # tight crop: the section's own outline (no padding) is the box and the mask
+            roi, pad = spp.poly_roi(proj['sections'][r['sec_id']]['polygon']), 0.0
+        else:
+            roi, pad = spp.section_roi(proj, r['sec_id'])
         rect = spp.section_crop_rect(roi, src.vw, src.vh)
         sec = dict(r)
         sec.update({'roi': roi, 'pad': pad, 'rect': rect,
@@ -346,9 +361,10 @@ def _lut(proj, ch, gray):
     return LUT.createLutFromColor(Color(r, g, b))
 
 
-def _hyperstack(name, ips, proj, chans, gray):
-    """Multi-channel (composite) ImagePlus with raw pixels, per-channel
-    LUT and display range from stage-1 exposure."""
+def _hyperstack(name, ips, proj, chans, gray, exposed=False):
+    """Multi-channel (composite) ImagePlus with per-channel LUT. Raw pixels
+    get the stage-1 display range; exposed=True (8-bit, exposure already
+    applied) shows the full 0-255."""
     first = ips[chans[0]]
     w, h = first.getWidth(), first.getHeight()
     st = ImageStack(w, h)
@@ -366,7 +382,10 @@ def _hyperstack(name, ips, proj, chans, gray):
         cmin, cmax, _ = core.channel_params(proj, ch)
         ci.setPosition(k + 1, 1, 1)
         ci.setChannelLut(_lut(proj, ch, gray))
-        ci.setDisplayRange(cmin, cmax)
+        if exposed:
+            ci.setDisplayRange(0, 255)
+        else:
+            ci.setDisplayRange(cmin, cmax)
     ci.setPosition(1, 1, 1)
     return ci
 
@@ -376,6 +395,13 @@ def render_output(kind, ch, ips, proj, chans, name, cache):
     gray = (lut == 'gray')
     if chmode == 'merged':
         chans = [c for c in chans if c in ips]
+        if depth == '8bit' and gray:
+            # 8-bit hyperstack: each channel through its own stage-1 exposure
+            ips8 = {}
+            for c in chans:
+                cmin, cmax, _ = core.channel_params(proj, c)
+                ips8[c] = core.to8(ips[c], cmin, cmax)
+            return _hyperstack(name, ips8, proj, chans, True, exposed=True)
         if depth == '8bit':
             if 'rgb' not in cache:
                 cache['rgb'] = core.composite(ips, proj, chans)
@@ -506,7 +532,7 @@ def run_export(win, opts, jobs, secs, prog):
                     else:
                         ip = spp.read_view_region(pool.get(c['paths'][0]), lw, lh,
                                                   src.rot, src.flip, sec['rect'])
-                    if opts['mask']:
+                    if opts['mask'] or opts.get('tight'):
                         roi = sec['roi'].clone()
                         b = roi.getBounds()
                         roi.setLocation(b.x - sec['rect'][0], b.y - sec['rect'][1])
@@ -524,10 +550,13 @@ def run_export(win, opts, jobs, secs, prog):
                     path = os.path.join(out, j['file'])
                     imp = render_output(j['kind'], j['channel'], ips, proj,
                                         src.channels(), os.path.basename(path), cache)
-                    if px_um:
+                    # pixel size: the project setting, else the slide's own
+                    # image metadata (as detection uses it)
+                    um = px_um or getattr(src, 'um0', None)
+                    if um:
                         cal = imp.getCalibration()
-                        cal.pixelWidth = cal.pixelHeight = float(px_um)
-                        cal.setUnit("micron")
+                        cal.pixelWidth = cal.pixelHeight = float(um)
+                        cal.setUnit(UM)
                     _save(imp, path, j['format'])
                     sec['files'].append(j['file'])
                     done += 1
@@ -628,7 +657,14 @@ def write_records(win, opts, jobs, secs, stamp, done, errors, cancelled):
         f.write("- **Filename template**: `%s`\n" % opts['template'])
         f.write("- **Outputs**: %s\n" % "; ".join(
             "%s (%s)" % (k, ", ".join(v)) for k, v in sorted(opts["outputs"].items())))
-        f.write("- **Mask outside padded polygon**: %s (fill %s)\n" % (opts['mask'], st['fill_value']))
+        f.write(u"- **Pixel size (TIF calibration)**: %s\n" % (
+            u"%g %s (project setting)" % (float(st['pixel_size_um']), UM)
+            if st.get('pixel_size_um') else u"from each slide's image metadata (none if it has none)"))
+        if opts.get('tight'):
+            f.write("- **Tight crop**: box = section outline (no padding), outside it filled "
+                    "with %s\n" % st['fill_value'])
+        else:
+            f.write("- **Mask outside padded polygon**: %s (fill %s)\n" % (opts['mask'], st['fill_value']))
         f.write("- **Mask neighbouring sections**: %s\n" % bool(opts.get('mask_nb')))
         f.write("- **Subfolders**: %s\n" % ("ignored (one folder per type)" if opts.get('flat')
                                             else "kept below each type folder"))
@@ -781,7 +817,8 @@ def open_export_dialog(win):
              'orig': "Original", '8bit': "8-bit", 'gray': "Gray", 'color': "Color (LUT)"}
     folder_lbls = {}
     for y, (key, chmode, depth, lut, tip) in enumerate(COMBOS):
-        for x, t in enumerate((names[chmode], names[depth], names[lut])):
+        chname = "Merged (hyperstack)" if key in HYPERSTACK else names[chmode]
+        for x, t in enumerate((chname, names[depth], names[lut])):
             l = JLabel(t)
             l.setToolTipText(tip)
             put(l, x, y + 1)
@@ -795,7 +832,8 @@ def open_export_dialog(win):
             else:
                 na = JLabel("-")
                 na.setForeground(Color(150, 150, 150))
-                na.setToolTipText("Original bit depth is saved as TIF only")
+                na.setToolTipText("Hyperstacks are saved as TIF only" if key in HYPERSTACK
+                                  else "Original bit depth is saved as TIF only")
                 put(na, 3 + i, y + 1, True)
         fl = JLabel(" ")
         fl.setForeground(Color(90, 90, 90))
@@ -846,6 +884,15 @@ def open_export_dialog(win):
     mask_cb.setToolTipText("<html>On: pixels outside the padded polygon are set to the fill value,<br>"
                            "so only this section remains.<br>Off: the whole padded bounding box "
                            "is kept as in the slide<br>(neighbouring tissue inside the rectangle stays).</html>")
+    tight_cb = JCheckBox("Tight crop: cut to the section outline itself (no padding), "
+                         "fill outside it with %s" % st['fill_value'], False)
+    tight_cb.setToolTipText("<html>On: the crop box is the bounding box of the section's own "
+                            "outline<br>(no padding) and every pixel outside the outline is set "
+                            "to the fill value.<br>Smallest possible image per section.</html>")
+
+    def tight_changed():          # tight crop implies the fill outside
+        mask_cb.setEnabled(not tight_cb.isSelected())
+    tight_cb.addActionListener(_Act(tight_changed))
     nb_cb = JCheckBox("Fill neighbouring sections with %s" % st['fill_value'],
                       bool(st.get('padding_overlap')))
     nb_cb.setToolTipText("<html>On: other sections' outlines (without their padding) that reach<br>"
@@ -858,7 +905,8 @@ def open_export_dialog(win):
     roi_cb.setToolTipText("<html>Folder ROIs/: each slide's sections (outline, no padding), named "
                           "NNN_sample, in the pixel<br>coordinates of the ORIGINAL slide image "
                           "(step-1 rotation / flip undone). Open with the ROI Manager.</html>")
-    body.add(_tgroup("Options", _row(mask_cb), _row(nb_cb), _row(flat_cb), _row(roi_cb)))
+    body.add(_tgroup("Options", _row(mask_cb), _row(tight_cb), _row(nb_cb), _row(flat_cb),
+                     _row(roi_cb)))
 
     info = JLabel(" ")
     info.setForeground(Color(190, 40, 40))
@@ -870,6 +918,7 @@ def open_export_dialog(win):
              'slides': win._selected_slides(),
              "outputs": chosen(),
              'mask': mask_cb.isSelected(),
+             'tight': tight_cb.isSelected(),
              'mask_nb': nb_cb.isSelected(),
              'flat': flat_cb.isSelected(),
              'rois': roi_cb.isSelected()}

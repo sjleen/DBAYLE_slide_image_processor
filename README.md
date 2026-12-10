@@ -1,4 +1,4 @@
-# Slide Image Processor 1.0.4
+# Slide Image Processor 1.0.5
 
 A Fiji plugin that turns whole-slide scans of tissue sections into one
 cropped, numbered, correctly oriented image per section.
@@ -9,7 +9,7 @@ It runs in three steps, all started from one launcher:
 |---|---|---|
 | 1 | Exposure & rotation | Builds an image pyramid for fast viewing, sets the display range and pseudo-color of each channel, rotates / flips whole slides. Image export is optional. |
 | 2 | Section Cropper | Detects the sections on every slide, lets you edit them (draw, wand, split, merge, delete, reorder, sample names) and exports one file per section. |
-| 3 | Section Orienter | Flip / rotate / move tags per section, sample by sample, then writes the re-oriented series. |
+| 3 | Section Orienter | Flip / rotate / move / erase tags per section, sample by sample, section order, then writes the re-oriented series (optionally as pyramidal OME-TIFF). |
 
 ## Requirements
 
@@ -26,9 +26,9 @@ It runs in three steps, all started from one launcher:
    - macOS: right-click `Fiji.app` > **Show Package Contents**, then `plugins/`
 
    Writing there needs permission to change the Fiji folder (for example, Fiji under `C:\Program Files` needs an administrator).
-4. Start Fiji and run **Plugins > sjleen > Slide Image Processor v1.0.4**.
+4. Start Fiji and run **Plugins > sjleen > Slide Image Processor v1.0.5**.
 
-Only the launcher (`Slide_Image_Processor_v1.0.4.py`) appears in the menu; the three tools open from it.
+Only the launcher (`Slide_Image_Processor_v1.0.5.py`) appears in the menu; the three tools open from it.
 
 ## Updating
 
@@ -67,7 +67,7 @@ All results stay inside the project folder.
   .misp_workspace/                    image pyramid (can be deleted; rebuilt by step 1)
   sections_<date>/                    step 2 export
     merged_8bit_color_JPG/<sub-folder>/001_<sample>_<slide>_Merge.jpg
-    single_orig_gray_TIF/<sub-folder>/...
+    merged_orig_color_TIF/<sub-folder>/...   one hyperstack TIF per section (Analysis preset)
     ROIs/<sub-folder>/<slide>_sections.zip   (optional) ImageJ ROI set per slide
     sections.csv, jobs.csv, SectionCropper__..._export parameters.md
   oriented_sections_<date>/           step 3 export (same layout)
@@ -78,7 +78,11 @@ All results stay inside the project folder.
 - Step 3 export size: by default each image is flipped / rotated in its own bounding box (moves are not used). **Same size for all images** puts every image on one shared box, placed by its move, so the series stays aligned as on screen.
 - In step 3, unchecking **Write all files to a new folder** renames the step-2 folder to `oriented_<name>` and rewrites only the turned images in place.
 - JPG quality is 95, TIF is uncompressed. In step 3, JPGs are re-oriented from their TIF twin when one exists, so they are compressed only once.
-- `merged_orig_color` TIF keeps every channel (raw values, LUT, display range) as a composite image; `merged_8bit_color` is an RGB picture.
+- `merged_orig_color` TIF keeps every channel (raw values, LUT, display range) as one hyperstack per section; `merged_8bit_gray` is the same with the exposure applied (8-bit, gray LUTs); `merged_8bit_color` is an RGB picture. The step 2 **Analysis** preset writes `merged_orig_color` TIF.
+- Step 2 **Tight crop** cuts each section to its own outline (no padding) and fills outside it with the fill value.
+- TIFs carry the pixel size: the project setting, else the slide's own image metadata.
+- Step 3 **Save as pyramidal OME-TIFF** (new folder only) writes TIFs as `.ome.tif` with a resolution pyramid (512 px tiles, lossless zlib) for ABBA / QuPath. JPG / PNG are written as before.
+- Step 3 exports several sections at once (**Speed**: automatic from cores and free memory, or a fixed number). After the export every file is checked (present, not empty, readable header); problems are listed with the errors.
 - **ROI sets** (step 2 export option): each slide's section outlines as an ImageJ ROI set (`.zip`, open with the ROI Manager), named `NNN_sample`, in the pixel coordinates of the original slide image. With no image output ticked, only the ROI sets are written (a few seconds).
 
 ## Notes
@@ -89,9 +93,17 @@ All results stay inside the project folder.
 - **Touching sections.** Step 2 cuts sections that touch at a narrow neck (Touching > depth) and splits blobs much larger than a typical section (Touching > size x). Anything still merged can be split with the **Split** tool.
 - **Step 3 keys.** Default shortcuts include Q / E (rotate 1 degree counter-clockwise / clockwise) and W / A / S / D (move up / left / down / right by 0.2% of the image size, with Shift 1%); change any of them with **Keys...**.
 - **Mac.** Shortcuts written with Ctrl here use Cmd on a Mac (Cmd+Z, Cmd+S, Cmd+A, Cmd+click ...).
+- **Step 3 tools.** **Snap point selection**: *Vertical orient* / *Horizontal orient* turn the image so that two clicked points are one above the other / side by side (vertical: that line becomes the center line); *Select top placement* turns the clicked point to the top. **Eraser** paints areas to be filled with the fill value on export (the section files are not changed; `[` / `]` brush size, Esc off); an image in its own box is then cropped to what is left. **Order** (Earlier / Later) moves a section within its sample; the export renames its files to the new number (new folder only). **Show preview** draws the current section as the export would write it.
 - **Step 3 guides.** **Grid** and **Center lines** show a grid and a cross whose center is the 0 point. Drag the horizontal line to set its height (double-click it to put it back at the image center). Rotation turns the image about the 0 point; **Flip** mirrors the image as shown about the vertical line, so a midline aligned by rotation stays aligned.
 
 ## Version
+
+- **1.0.5** (2026-12-09) - step 2 / step 3 features contributed by Amir Alayoubi
+  - Step 2: **Analysis** preset writes one hyperstack TIF per section (`merged_orig_color`); new `merged_8bit_gray` hyperstack output; **Tight crop** option; pixel size from the slide's metadata when the project has none.
+  - Step 3: **Snap point selection** (vertical / horizontal orient, top placement), **Eraser**, section **Order** buttons, **Show preview**, **Save as pyramidal OME-TIFF**, several sections exported at once.
+  - Step 3: every exported file is checked after the export; a race that could leave a file unwritten when several sections created the same folder at once is fixed.
+  - Step 3: the info line keeps a fixed height (the image no longer flickers while moving it on a Mac).
+  - Step 2 **Update names** also renames step 3 `.ome.tif` files.
 
 - **1.0.4** (2026-11-19)
   - Launcher: **Reset...** button per step; resetting a step also resets the later steps.

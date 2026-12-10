@@ -62,6 +62,7 @@ from loci.common.services   import ServiceFactory
 # so we must search the plugins folder (and its sub-directories)
 # explicitly.
 _path_candidates = []
+PLUGIN_DIR = "sjleen"    # this copy's folder in Fiji's plugins/
 
 # 1. Script's own directory (only available when run via macro editor)
 try:
@@ -77,8 +78,10 @@ try:
     _plugins = IJ.getDirectory("plugins")
     if _plugins:
         _path_candidates.append(_plugins)
-        # 3. All sub-directories of plugins/ that contain a *.py file
-        for _root, _dirs, _files in os.walk(_plugins):
+        # 3. All sub-directories of this copy's folder (plugins/sjleen_AA-fork,
+        #    or all of plugins/ if renamed) that contain a *.py file
+        _own = os.path.join(_plugins, PLUGIN_DIR)
+        for _root, _dirs, _files in os.walk(_own if os.path.isdir(_own) else _plugins):
             _dirs[:] = [_d for _d in _dirs if not _d.startswith('.')
                         and _d.lower() not in ('jars', 'java', 'lib',
                                                'macros', 'luts', 'fonts',
@@ -2169,7 +2172,8 @@ def _locate_module(filename):
     # Recursive walk fallback
     try:
         if plugins_dir and os.path.isdir(plugins_dir):
-            for root, dirs, files in os.walk(plugins_dir):
+            own = os.path.join(plugins_dir, PLUGIN_DIR)   # never another copy's file
+            for root, dirs, files in os.walk(own if os.path.isdir(own) else plugins_dir):
                 # Skip hidden / heavy folders to keep search fast
                 dirs[:] = [d for d in dirs if not d.startswith('.')
                            and d.lower() not in ('jars', 'java', 'lib',
